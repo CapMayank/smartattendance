@@ -23,7 +23,12 @@ import { formatINR } from '@/lib/format'
 import { cn } from '@/lib/cn'
 import { staffPhotoUrl } from '@/lib/photo-url'
 
-type PayGroupFilter = 'ALL' | 'BANK_EPF' | 'CASH'
+type PayGroupFilter = 'ALL' | 'BANK_EPF' | 'CASH' | 'EXITED'
+
+function isStaffExited(staff: { employmentPeriods?: { endDate: string | null }[] }): boolean {
+  const periods = staff.employmentPeriods ?? []
+  return periods.length > 0 && !periods.some((p) => !p.endDate)
+}
 
 function StaffPayrollContent() {
   const router = useRouter()
@@ -110,18 +115,31 @@ function StaffPayrollContent() {
   }
 
   const counts = useMemo(() => {
+    let active = 0
     let bank = 0
     let cash = 0
+    let exited = 0
     for (const s of staff) {
+      if (isStaffExited(s)) {
+        exited++
+        continue
+      }
+      active++
       if (s.payrollInfo?.payGroup === 'CASH') cash++
       else bank++
     }
-    return { all: staff.length, bank, cash }
+    return { all: active, bank, cash, exited }
   }, [staff])
 
   const filteredStaff = staff.filter((s) => {
-    const pg = s.payrollInfo?.payGroup === 'CASH' ? 'CASH' : 'BANK_EPF'
-    if (groupFilter !== 'ALL' && pg !== groupFilter) return false
+    const exited = isStaffExited(s)
+    if (groupFilter === 'EXITED') {
+      if (!exited) return false
+    } else {
+      if (exited) return false
+      const pg = s.payrollInfo?.payGroup === 'CASH' ? 'CASH' : 'BANK_EPF'
+      if (groupFilter !== 'ALL' && pg !== groupFilter) return false
+    }
     return (
       s.name.toLowerCase().includes(search.toLowerCase()) ||
       s.machineId?.toLowerCase().includes(search.toLowerCase()) ||
@@ -172,6 +190,15 @@ function StaffPayrollContent() {
               >
                 Cash Payroll
               </Chip>
+              {counts.exited > 0 && (
+                <Chip
+                  pressed={groupFilter === 'EXITED'}
+                  onClick={() => setGroupFilter('EXITED')}
+                  count={counts.exited}
+                >
+                  Exited
+                </Chip>
+              )}
             </ChipGroup>
 
             <div className="relative w-full lg:max-w-xs">
@@ -313,7 +340,9 @@ function StaffPayrollContent() {
                         </td>
 
                         <td>
-                          {s.payrollInfo?.isActiveForPayroll !== false ? (
+                          {isStaffExited(s) ? (
+                            <span className="tint-badge tone-muted">Exited</span>
+                          ) : s.payrollInfo?.isActiveForPayroll !== false ? (
                             <span className="tint-badge tone-present">Active</span>
                           ) : (
                             <span className="tint-badge tone-absent">Suspended</span>

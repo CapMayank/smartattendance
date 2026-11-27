@@ -61,11 +61,17 @@ describe('summarizeEcrMonths', () => {
   it('ignores cash and zero-wage rows so empty months never appear', () => {
     const res = summarizeEcrMonths([
       row({ payGroup: 'CASH' }),
-      row({ staffPayGroup: 'CASH' }),
+      row({ payGroup: null, staffPayGroup: 'CASH' }),
       row({ grossWage: 0 }),
       row({ month: 8 }),
     ]);
     expect(res.map((m) => m.month)).toEqual([8]);
+  });
+  it('keeps historical BANK_EPF payroll rows even if staffPayGroup later switched to CASH', () => {
+    const res = summarizeEcrMonths([
+      row({ month: 10, payGroup: 'BANK_EPF', staffPayGroup: 'CASH' }),
+    ]);
+    expect(res.map((m) => m.month)).toEqual([10]);
   });
 });
 

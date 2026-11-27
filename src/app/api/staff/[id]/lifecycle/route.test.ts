@@ -25,6 +25,9 @@ const mockPrisma = vi.hoisted(() => ({
   staffPayrollInfo: {
     upsert: vi.fn(),
   },
+  monthlyPayroll: {
+    deleteMany: vi.fn(),
+  },
   auditLog: {
     create: vi.fn(),
   },
@@ -215,6 +218,16 @@ describe("POST /api/staff/[id]/lifecycle", () => {
       expect(res.status).toBe(200);
       const json = await res.json();
       expect(json.success).toBe(true);
+      expect(mockPrisma.monthlyPayroll.deleteMany).toHaveBeenCalledWith({
+        where: {
+          staffId: "s1",
+          isLocked: false,
+          OR: [
+            { year: { gt: 2026 } },
+            { year: 2026, month: { gt: 11 } },
+          ],
+        },
+      });
       expect(mockPrisma.employmentPeriod.update).toHaveBeenCalledWith({
         where: { id: "ep1" },
         data: {

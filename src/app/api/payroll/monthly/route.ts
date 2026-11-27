@@ -13,6 +13,26 @@ type StaffWithPayrollAndPeriods = Prisma.StaffGetPayload<{
   include: { payrollInfo: true; employmentPeriods: true };
 }>;
 
+function isStaffEligibleForMonth(
+  staff: {
+    payrollInfo?: { isActiveForPayroll?: boolean | null } | null;
+    employmentPeriods?: { startDate: string; endDate: string | null }[] | null;
+  },
+  monthStartStr: string,
+  monthEndStr: string,
+): boolean {
+  if (staff.payrollInfo && staff.payrollInfo.isActiveForPayroll === false) {
+    return false;
+  }
+  const periods = staff.employmentPeriods;
+  if (!Array.isArray(periods) || periods.length === 0) return true;
+  return periods.some((p) => {
+    const startsBeforeEnd = p.startDate <= monthEndStr;
+    const endsAfterStart = !p.endDate || p.endDate >= monthStartStr;
+    return startsBeforeEnd && endsAfterStart;
+  });
+}
+
 export async function GET(request: Request) {
   try {
     const session = await getServerSession(authOptions);
@@ -41,8 +61,29 @@ export async function GET(request: Request) {
       }
     });
 
-    const existingStaffIds = existingPayrolls.map(p => p.staffId);
+    const monthStartStr = `${year}-${String(month).padStart(2, '0')}-01`;
+    const monthEndStr = `${year}-${String(month).padStart(2, '0')}-${String(totalDays).padStart(2, '0')}`;
+
     const isMonthAlreadyLocked = existingPayrolls.length > 0 && existingPayrolls.every(p => p.isLocked);
+
+    // Prune unlocked draft rows for staff who exited before this month or were marked inactive for payroll
+    if (!isMonthAlreadyLocked && existingPayrolls.length > 0) {
+      const ineligibleIds = existingPayrolls
+        .filter((p) => !p.isLocked && !isStaffEligibleForMonth(p.staff, monthStartStr, monthEndStr))
+        .map((p) => p.id);
+
+      if (ineligibleIds.length > 0) {
+        if (prisma.monthlyPayroll?.deleteMany) {
+          await prisma.monthlyPayroll.deleteMany({
+            where: { id: { in: ineligibleIds }, isLocked: false },
+          });
+        }
+        const removedSet = new Set(ineligibleIds);
+        existingPayrolls = existingPayrolls.filter((p) => !removedSet.has(p.id));
+      }
+    }
+
+    const existingStaffIds = existingPayrolls.map(p => p.staffId);
 
     // Fetch staff that don't have payroll generated yet
     let staffWithoutPayroll: StaffWithPayrollAndPeriods[] = [];
@@ -58,19 +99,10 @@ export async function GET(request: Request) {
         include: { payrollInfo: true, employmentPeriods: true }
       });
 
-      const monthStartStr = `${year}-${String(month).padStart(2, '0')}-01`;
-      const monthEndStr = `${year}-${String(month).padStart(2, '0')}-${String(totalDays).padStart(2, '0')}`;
-
       // Filter out staff whose employment periods do not overlap the target month at all
-      staffWithoutPayroll = candidateStaff.filter((s) => {
-        const periods = s.employmentPeriods;
-        if (!Array.isArray(periods) || periods.length === 0) return true;
-        return periods.some((p) => {
-          const startsBeforeEnd = p.startDate <= monthEndStr;
-          const endsAfterStart = !p.endDate || p.endDate >= monthStartStr;
-          return startsBeforeEnd && endsAfterStart;
-        });
-      });
+      staffWithoutPayroll = candidateStaff.filter((s) =>
+        isStaffEligibleForMonth(s, monthStartStr, monthEndStr),
+      );
     }
 
     const autoSyncTargets = existingPayrolls.filter(

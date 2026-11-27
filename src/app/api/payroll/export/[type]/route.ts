@@ -37,7 +37,7 @@ function isCashRecord(p: {
   payGroup?: string | null;
   staff: { payrollInfo?: { payGroup?: string | null } | null };
 }): boolean {
-  return p.payGroup === "CASH" || p.staff.payrollInfo?.payGroup === "CASH";
+  return (p.payGroup || p.staff.payrollInfo?.payGroup) === "CASH";
 }
 
 export const dynamic = 'force-dynamic';

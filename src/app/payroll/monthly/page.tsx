@@ -1087,7 +1087,13 @@ export default function MonthlyPayrollPage() {
               <span>Standard payroll mode. Adjust present days or advance refunds if needed. Click Save Changes when done.</span>
             )}
           </div>
-          <span>Showing <span className="num">{payrolls.length}</span> active staff records</span>
+          <span>
+            Showing <span className="num">{filteredPayrolls.length}</span>
+            {groupFilter !== 'ALL' && (
+              <> of <span className="num">{payrolls.length}</span></>
+            )}{' '}
+            staff records
+          </span>
         </div>
       </Card>
 

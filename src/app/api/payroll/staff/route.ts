@@ -17,6 +17,9 @@ export async function GET() {
         department: true,
         designation: true,
         payrollInfo: true,
+        employmentPeriods: {
+          orderBy: { startDate: "desc" },
+        },
       },
     });
 

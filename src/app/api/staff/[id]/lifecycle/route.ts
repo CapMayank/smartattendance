@@ -114,6 +114,22 @@ export async function POST(
           });
         }
 
+        // Remove any unlocked draft payroll rows for months strictly after the exit month
+        const exitYear = Number(lastWorkingDay.slice(0, 4));
+        const exitMonth = Number(lastWorkingDay.slice(5, 7));
+        if (tx.monthlyPayroll?.deleteMany) {
+          await tx.monthlyPayroll.deleteMany({
+            where: {
+              staffId: staff.id,
+              isLocked: false,
+              OR: [
+                { year: { gt: exitYear } },
+                { year: exitYear, month: { gt: exitMonth } },
+              ],
+            },
+          });
+        }
+
         await tx.auditLog.create({
           data: {
             actorUserId: auth.user.id,

@@ -8,6 +8,7 @@ const mockPrisma = vi.hoisted(() => ({
     findMany: vi.fn(),
     findUnique: vi.fn(),
     createMany: vi.fn(),
+    deleteMany: vi.fn(),
     update: vi.fn(),
   },
   staff: {
@@ -200,6 +201,72 @@ describe("GET /api/payroll/monthly", () => {
     const res = await GET(new Request("http://localhost/api/payroll/monthly?month=11&year=2026"));
     expect(res.status).toBe(200);
     expect(mockRecalculateAttendance).not.toHaveBeenCalled();
+  });
+
+  it("prunes unlocked draft rows for staff exited before the month or marked inactive, while keeping mid-month exits", async () => {
+    const exitedBeforeMonth = {
+      id: "p-exited",
+      staffId: "s-exited",
+      isLocked: false,
+      isPresentDaysManual: false,
+      presentDays: 20,
+      totalDays: 30,
+      payGroup: "BANK_EPF",
+      staff: {
+        machineId: "5",
+        createdAt: new Date("2025-01-01"),
+        payrollInfo: { isActiveForPayroll: true, monthlyCtc: 22400, payGroup: "BANK_EPF" },
+        employmentPeriods: [{ startDate: "2025-01-01", endDate: "2026-10-31" }],
+      },
+    };
+    const inactiveForPayroll = {
+      id: "p-inactive",
+      staffId: "s-inactive",
+      isLocked: false,
+      isPresentDaysManual: false,
+      presentDays: 20,
+      totalDays: 30,
+      payGroup: "BANK_EPF",
+      staff: {
+        machineId: "6",
+        createdAt: new Date("2025-01-01"),
+        payrollInfo: { isActiveForPayroll: false, monthlyCtc: 22400, payGroup: "BANK_EPF" },
+        employmentPeriods: [{ startDate: "2025-01-01", endDate: null }],
+      },
+    };
+    const midMonthExit = {
+      id: "p-mid",
+      staffId: "s-mid",
+      isLocked: false,
+      isPresentDaysManual: true,
+      presentDays: 15,
+      totalDays: 30,
+      payGroup: "BANK_EPF",
+      staff: {
+        machineId: "7",
+        createdAt: new Date("2025-01-01"),
+        payrollInfo: { isActiveForPayroll: true, monthlyCtc: 22400, payGroup: "BANK_EPF" },
+        employmentPeriods: [{ startDate: "2025-01-01", endDate: "2026-11-15" }],
+      },
+    };
+
+    mockPrisma.monthlyPayroll.findMany.mockResolvedValue([
+      exitedBeforeMonth,
+      inactiveForPayroll,
+      midMonthExit,
+    ]);
+    mockPrisma.monthlyPayroll.deleteMany.mockResolvedValue({ count: 2 });
+    mockPrisma.staff.findMany.mockResolvedValue([]);
+
+    const res = await GET(new Request("http://localhost/api/payroll/monthly?month=11&year=2026"));
+    expect(res.status).toBe(200);
+    const json = await res.json();
+
+    expect(mockPrisma.monthlyPayroll.deleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ["p-exited", "p-inactive"] }, isLocked: false },
+    });
+    expect(json).toHaveLength(1);
+    expect(json[0].id).toBe("p-mid");
   });
 });
 

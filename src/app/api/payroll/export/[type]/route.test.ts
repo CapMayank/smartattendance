@@ -132,4 +132,28 @@ describe("GET /api/payroll/export/[type]", () => {
     expect(res.headers.get("Content-Type")).toContain("spreadsheetml");
     expect(res.headers.get("Content-Disposition")).toContain("Cash_Payment_NOVEMBER_2026.xlsx");
   });
+
+  it("uses historical MonthlyPayroll.payGroup rather than current staff.payrollInfo.payGroup when filtering exports", async () => {
+    const switchedToCashLater = {
+      ...bankStaff,
+      id: "p-switched",
+      payGroup: "BANK_EPF",
+      staff: {
+        ...bankStaff.staff,
+        name: "Switched Staff",
+        payrollInfo: {
+          ...bankStaff.staff.payrollInfo,
+          nameOnUan: "Switched Staff",
+          payGroup: "CASH", // Switched to CASH in a later month
+        },
+      },
+    };
+    mockPrisma.monthlyPayroll.findMany.mockResolvedValue([switchedToCashLater]);
+
+    const req = new Request("http://localhost/api/payroll/export/ecr-text?month=10&year=2026");
+    const res = await GET(req, { params: Promise.resolve({ type: "ecr-text" }) });
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).toContain("Switched Staff");
+  });
 });

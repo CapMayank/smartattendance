@@ -120,7 +120,7 @@ export interface EcrMonthSummary {
 
 /** Same inclusion rule as the ECR export: non-cash staff with wages earned. */
 export function isEcrRow(r: Pick<EcrPayrollRow, 'payGroup' | 'staffPayGroup' | 'grossWage'>): boolean {
-  return r.payGroup !== 'CASH' && r.staffPayGroup !== 'CASH' && r.grossWage > 0;
+  return (r.payGroup || r.staffPayGroup) !== 'CASH' && r.grossWage > 0;
 }
 
 export function summarizeEcrMonths(rows: EcrPayrollRow[]): EcrMonthSummary[] {
