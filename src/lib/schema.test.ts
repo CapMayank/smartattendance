@@ -83,15 +83,19 @@ describe('Prisma Schema and Client', () => {
       expect(payGroupField?.default).toBe('BANK_EPF')
     })
 
-    it('adds payGroup to MonthlyPayroll', () => {
+    it('adds payGroup and isPresentDaysManual to MonthlyPayroll', () => {
       const monthlyPayroll = getModel('MonthlyPayroll')
       expect(monthlyPayroll).toBeDefined()
 
       const fieldNames = monthlyPayroll!.fields.map((f) => f.name)
       expect(fieldNames).toContain('payGroup')
+      expect(fieldNames).toContain('isPresentDaysManual')
 
       const payGroupField = monthlyPayroll!.fields.find((f) => f.name === 'payGroup')
       expect(payGroupField?.default).toBe('BANK_EPF')
+
+      const manualField = monthlyPayroll!.fields.find((f) => f.name === 'isPresentDaysManual')
+      expect(manualField?.default).toBe(false)
     })
   })
 

@@ -335,6 +335,7 @@ model MonthlyPayroll {
   employerEpf         Float    @default(0)
   refundOfAdvance     Float    @default(0)
   netPayment          Float    @default(0)
+  isPresentDaysManual Boolean  @default(false)
   isLocked            Boolean  @default(false)
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt

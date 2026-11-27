@@ -5,8 +5,8 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { requireRole } from "@/lib/rbac";
 import { calculateStaffPayroll, payrollColumns, PayGroup } from "@/lib/payroll-calc";
-import { format } from "date-fns";
-import { isEmployedOnDate } from "@/lib/employment";
+import { recalculateAttendance } from "@/lib/attendance";
+import { calculatePresentDaysFromRecords, getMonthQueryBounds } from "@/lib/payroll-attendance";
 import { parseMonthYear } from "@/lib/validators";
 
 type StaffWithPayrollAndPeriods = Prisma.StaffGetPayload<{
@@ -73,123 +73,149 @@ export async function GET(request: Request) {
       });
     }
 
-    if (staffWithoutPayroll.length > 0) {
+    const autoSyncTargets = existingPayrolls.filter(
+      (p) => !p.isLocked && !p.isPresentDaysManual,
+    );
+
+    if (staffWithoutPayroll.length > 0 || autoSyncTargets.length > 0) {
       // Calculate present days from attendance for the staff
       // Fetch 7 days before and after to accurately calculate sandwich rules across month boundaries
-      const startDate = new Date(year, month - 1, 1);
-      const endDate = new Date(year, month, 0, 23, 59, 59);
-      
-      const queryStartDate = new Date(year, month - 1, -6); // 7 days before
-      const queryEndDate = new Date(year, month, 7, 23, 59, 59); // 7 days after
+      const { startDate, endDate, queryStartDate, queryEndDate } = getMonthQueryBounds(
+        month,
+        year,
+      );
 
-      const newPayrolls = await Promise.all(staffWithoutPayroll.map(async (staff) => {
-        // Fetch all attendance records (including ABSENT) for sandwich logic
-        const attendanceRecords = await prisma.dailyRecord.findMany({
-          where: {
-            staffId: staff.id,
-            date: { gte: queryStartDate, lte: queryEndDate }
+      // Ensure DailyRecord rows reflect the latest logs, holidays, and policy before counting paid days
+      await recalculateAttendance(queryStartDate, queryEndDate);
+
+      let autoUpdatedCount = 0;
+
+      if (autoSyncTargets.length > 0) {
+        const autoUpdates = await Promise.all(
+          autoSyncTargets.map(async (payroll) => {
+            const attendanceRecords = await prisma.dailyRecord.findMany({
+              where: {
+                staffId: payroll.staffId,
+                date: { gte: queryStartDate, lte: queryEndDate },
+              },
+              orderBy: { date: "asc" },
+            });
+
+            const presentDays = calculatePresentDaysFromRecords(
+              attendanceRecords,
+              payroll.staff,
+              startDate,
+              endDate,
+            );
+            const staffPayGroup =
+              (payroll.staff.payrollInfo?.payGroup as PayGroup) ||
+              (payroll.payGroup as PayGroup) ||
+              "BANK_EPF";
+
+            if (presentDays === payroll.presentDays && payroll.payGroup === staffPayGroup) {
+              return false;
+            }
+
+            const monthlyCtc = payroll.staff.payrollInfo?.monthlyCtc || 0;
+            const targetMonthYear = `${year}-${String(month).padStart(2, "0")}`;
+            const calc = calculateStaffPayroll({
+              payGroup: staffPayGroup,
+              monthlyCtc,
+              presentDays,
+              totalDays,
+              refundOfAdvance: payroll.refundOfAdvance,
+              bonusAmount: payroll.bonusAmount || 0,
+              bonusDays: payroll.bonusDays || 0,
+              bonusType: payroll.bonusType || "CUSTOM",
+              isBonusPfApplicable: payroll.isBonusPfApplicable || false,
+              targetMonthYear,
+              isHigherPensionOpted: !!payroll.staff.payrollInfo?.isHigherPensionOpted,
+            });
+
+            if (!calc) return false;
+
+            await prisma.monthlyPayroll.update({
+              where: { id: payroll.id },
+              data: {
+                presentDays: Math.min(presentDays, totalDays),
+                ...payrollColumns(calc),
+              },
+            });
+            return true;
+          }),
+        );
+        autoUpdatedCount = autoUpdates.filter(Boolean).length;
+      }
+
+      if (staffWithoutPayroll.length > 0) {
+        const newPayrolls = await Promise.all(
+          staffWithoutPayroll.map(async (staff) => {
+            const attendanceRecords = await prisma.dailyRecord.findMany({
+              where: {
+                staffId: staff.id,
+                date: { gte: queryStartDate, lte: queryEndDate },
+              },
+              orderBy: { date: "asc" },
+            });
+
+            const presentDays = calculatePresentDaysFromRecords(
+              attendanceRecords,
+              staff,
+              startDate,
+              endDate,
+            );
+
+            const monthlyCtc = staff.payrollInfo?.monthlyCtc || 0;
+            const payGroup = (staff.payrollInfo?.payGroup as PayGroup) || "BANK_EPF";
+            const targetMonthYear = `${year}-${String(month).padStart(2, "0")}`;
+            const calc = calculateStaffPayroll({
+              payGroup,
+              monthlyCtc,
+              presentDays,
+              totalDays,
+              refundOfAdvance: 0,
+              targetMonthYear,
+              isHigherPensionOpted: !!staff.payrollInfo?.isHigherPensionOpted,
+            });
+            if (!calc) return null;
+
+            return {
+              staffId: staff.id,
+              month,
+              year,
+              totalDays,
+              presentDays,
+              isPresentDaysManual: false,
+              refundOfAdvance: 0,
+              ...payrollColumns(calc),
+            };
+          }),
+        );
+
+        const createData: Prisma.MonthlyPayrollCreateManyInput[] = newPayrolls.filter(
+          (p): p is NonNullable<typeof p> => p !== null,
+        );
+
+        // Two people opening the same month at once must not fail on the unique (staff, month, year)
+        await prisma.monthlyPayroll.createMany({
+          data: createData,
+          skipDuplicates: true,
+        });
+      }
+
+      if (staffWithoutPayroll.length > 0 || autoUpdatedCount > 0) {
+        existingPayrolls = await prisma.monthlyPayroll.findMany({
+          where: { month, year },
+          include: {
+            staff: {
+              include: {
+                payrollInfo: true,
+                employmentPeriods: true,
+              },
+            },
           },
-          orderBy: { date: 'asc' }
         });
-
-        let presentDays = 0;
-        const hasPeriods = Array.isArray(staff.employmentPeriods) && staff.employmentPeriods.length > 0;
-        const rawDoj = staff.payrollInfo?.doj || (staff.joiningDate ? new Date(`${staff.joiningDate}T00:00:00`) : staff.createdAt);
-        const normalizedDoj = rawDoj ? new Date(new Date(rawDoj).getFullYear(), new Date(rawDoj).getMonth(), new Date(rawDoj).getDate()) : null;
-
-        // We only care about adding present days that fall exactly within the current month
-        for (let i = 0; i < attendanceRecords.length; i++) {
-          const record = attendanceRecords[i];
-          
-          // Check if record belongs to the current month
-          if (record.date >= startDate && record.date <= endDate) {
-            const dateStr = format(record.date, "yyyy-MM-dd");
-            if (hasPeriods) {
-              if (!isEmployedOnDate(staff, dateStr)) continue;
-            } else if (normalizedDoj && record.date < normalizedDoj) {
-              continue;
-            }
-            
-            if (record.status === "PRESENT") {
-              presentDays += 1;
-            } else if (record.status === "HALF_DAY") {
-              presentDays += 0.5;
-            } else if (record.status === "WEEKOFF" || record.status === "HOLIDAY") {
-              // Apply Sandwich Rule
-              let prevWorkingDayStatus = null;
-              for (let j = i - 1; j >= 0; j--) {
-                 if (attendanceRecords[j].status !== "WEEKOFF" && attendanceRecords[j].status !== "HOLIDAY") {
-                    prevWorkingDayStatus = attendanceRecords[j].status;
-                    break;
-                 }
-              }
-              
-              let nextWorkingDayStatus = null;
-              for (let j = i + 1; j < attendanceRecords.length; j++) {
-                 if (attendanceRecords[j].status !== "WEEKOFF" && attendanceRecords[j].status !== "HOLIDAY") {
-                    nextWorkingDayStatus = attendanceRecords[j].status;
-                    break;
-                 }
-              }
-
-              // Sandwich logic: if both surrounding working days are ABSENT, then salary is deducted
-              if (prevWorkingDayStatus === "ABSENT" && nextWorkingDayStatus === "ABSENT") {
-                 // Sandwich! Deduct salary (do not add to presentDays)
-              } else {
-                 // Either one side is present, or it's the start/end of the data boundary (assume present)
-                 presentDays += 1;
-              }
-            }
-          }
-        }
-
-        const monthlyCtc = staff.payrollInfo?.monthlyCtc || 0;
-        const payGroup = (staff.payrollInfo?.payGroup as PayGroup) || "BANK_EPF";
-        const targetMonthYear = `${year}-${String(month).padStart(2, '0')}`;
-        const calc = calculateStaffPayroll({
-          payGroup,
-          monthlyCtc,
-          presentDays,
-          totalDays,
-          refundOfAdvance: 0,
-          targetMonthYear,
-          isHigherPensionOpted: !!staff.payrollInfo?.isHigherPensionOpted,
-        });
-        if (!calc) return null;
-
-        return {
-          staffId: staff.id,
-          month,
-          year,
-          totalDays,
-          presentDays,
-          refundOfAdvance: 0,
-          ...payrollColumns(calc),
-        };
-      }));
-
-      // Bulk create new payrolls
-      const createData: Prisma.MonthlyPayrollCreateManyInput[] = newPayrolls
-        .filter((p): p is NonNullable<typeof p> => p !== null);
-
-      // Two people opening the same month at once must not fail on the unique (staff, month, year)
-      await prisma.monthlyPayroll.createMany({
-        data: createData,
-        skipDuplicates: true,
-      });
-
-      // Refetch
-      existingPayrolls = await prisma.monthlyPayroll.findMany({
-        where: { month, year },
-        include: {
-          staff: {
-            include: {
-              payrollInfo: true,
-              employmentPeriods: true,
-            }
-          }
-        }
-      });
+      }
     }
 
     // Sort numerically by machineId
@@ -276,10 +302,17 @@ export async function POST(request: Request) {
       });
 
       if (calc) {
+        const clampedPresentDays = Math.min(presentDays, totalDays);
+        const isPresentDaysManual =
+          clampedPresentDays !== existing.presentDays
+            ? true
+            : Boolean(existing.isPresentDaysManual);
+
         return prisma.monthlyPayroll.update({
           where: { id },
           data: {
-            presentDays: Math.min(presentDays, totalDays),
+            presentDays: clampedPresentDays,
+            isPresentDaysManual,
             refundOfAdvance,
             ...payrollColumns(calc)
           }

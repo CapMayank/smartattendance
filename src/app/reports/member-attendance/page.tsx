@@ -307,7 +307,15 @@ export default function MemberAttendancePage() {
                 <div>
                   <h2 className="text-sm font-medium text-absent">Days Mismatch Detected</h2>
                   <p className="mt-0.5 text-sm text-muted">
-                    The system calculated <strong className="num text-text">{summary.totalPayrollEligibleDays}</strong> present days based on punches, but the generated payroll has been manually set to <strong className="num text-text">{payrollData.presentDays}</strong> present days.
+                    {payrollData.isPresentDaysManual ? (
+                      <>
+                        The system calculated <strong className="num text-text">{summary.totalPayrollEligibleDays}</strong> paid days based on attendance, holidays, and week offs, but the payroll has been manually set to <strong className="num text-text">{payrollData.presentDays}</strong> paid days.
+                      </>
+                    ) : (
+                      <>
+                        The system calculated <strong className="num text-text">{summary.totalPayrollEligibleDays}</strong> paid days based on attendance, holidays, and week offs, but the saved payroll currently has <strong className="num text-text">{payrollData.presentDays}</strong> paid days. Open <strong className="text-text">Monthly Payroll</strong> or run <strong className="text-text">Sync with Logs</strong> to refresh.
+                      </>
+                    )}
                   </p>
                 </div>
               </div>

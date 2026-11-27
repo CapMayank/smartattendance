@@ -13,6 +13,7 @@ const mockPrisma = vi.hoisted(() => ({
 }))
 
 const mockRecalculateAttendance = vi.hoisted(() => vi.fn())
+const mockSyncUnlockedPayrollsForMonth = vi.hoisted(() => vi.fn())
 
 vi.mock("@/lib/prisma", () => ({
   prisma: mockPrisma,
@@ -20,6 +21,10 @@ vi.mock("@/lib/prisma", () => ({
 
 vi.mock("@/lib/attendance", () => ({
   recalculateAttendance: mockRecalculateAttendance,
+}))
+
+vi.mock("@/lib/payroll-attendance", () => ({
+  syncUnlockedPayrollsForMonth: mockSyncUnlockedPayrollsForMonth,
 }))
 
 vi.mock("next-auth/next", () => ({
@@ -52,6 +57,7 @@ describe("Holidays API (/api/holidays)", () => {
     } as any)
     mockPrisma.user.findUnique.mockResolvedValue(adminUser as any)
     mockRecalculateAttendance.mockResolvedValue(10)
+    mockSyncUnlockedPayrollsForMonth.mockResolvedValue(0)
   })
 
   describe("POST /api/holidays", () => {
@@ -76,6 +82,9 @@ describe("Holidays API (/api/holidays)", () => {
         expect.any(Date),
         expect.any(Date)
       )
+      expect(mockSyncUnlockedPayrollsForMonth).toHaveBeenCalledWith(1, 2026, {
+        includeManualOverrides: false,
+      })
     })
 
     it("creates multiple holidays when startDate and endDate range is provided", async () => {
@@ -101,6 +110,9 @@ describe("Holidays API (/api/holidays)", () => {
       expect(data.count).toBe(3)
       expect(mockPrisma.holiday.upsert).toHaveBeenCalledTimes(3)
       expect(mockRecalculateAttendance).toHaveBeenCalledTimes(1)
+      expect(mockSyncUnlockedPayrollsForMonth).toHaveBeenCalledWith(11, 2026, {
+        includeManualOverrides: false,
+      })
     })
 
     it("returns 400 when endDate is before startDate in range mode", async () => {
@@ -168,6 +180,9 @@ describe("Holidays API (/api/holidays)", () => {
         new Date("2026-01-26T00:00:00.000Z"),
         new Date("2026-01-26T00:00:00.000Z")
       )
+      expect(mockSyncUnlockedPayrollsForMonth).toHaveBeenCalledWith(1, 2026, {
+        includeManualOverrides: false,
+      })
     })
   })
 })

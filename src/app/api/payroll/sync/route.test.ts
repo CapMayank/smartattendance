@@ -13,8 +13,14 @@ const mockPrisma = vi.hoisted(() => ({
   },
 }));
 
+const mockRecalculateAttendance = vi.hoisted(() => vi.fn());
+
 vi.mock("@/lib/prisma", () => ({
   prisma: mockPrisma,
+}));
+
+vi.mock("@/lib/attendance", () => ({
+  recalculateAttendance: mockRecalculateAttendance,
 }));
 
 vi.mock("next-auth/next", () => ({
@@ -84,7 +90,116 @@ describe("POST /api/payroll/sync", () => {
     const res = await POST(req);
     const json = await res.json();
     expect(json).toEqual({ success: true, updatedCount: 0 });
+    expect(mockRecalculateAttendance).not.toHaveBeenCalled();
     expect(mockPrisma.monthlyPayroll.update).not.toHaveBeenCalled();
+  });
+
+  it("recalculates attendance before reading daily records so fresh punches and holidays are counted", async () => {
+    const callOrder: string[] = [];
+    mockRecalculateAttendance.mockImplementation(async () => {
+      callOrder.push("recalculateAttendance");
+      return 3;
+    });
+
+    mockPrisma.monthlyPayroll.findMany.mockResolvedValue([
+      {
+        id: "p1",
+        staffId: "s1",
+        isLocked: false,
+        presentDays: 1,
+        totalDays: 30,
+        refundOfAdvance: 0,
+        bonusAmount: 0,
+        bonusDays: 0,
+        bonusType: "CUSTOM",
+        isBonusPfApplicable: false,
+        payGroup: "BANK_EPF",
+        staff: {
+          createdAt: new Date("2026-01-01"),
+          payrollInfo: {
+            doj: new Date("2026-01-01"),
+            monthlyCtc: 22400,
+            payGroup: "BANK_EPF",
+          },
+        },
+      },
+    ]);
+
+    mockPrisma.dailyRecord.findMany.mockImplementation(async () => {
+      callOrder.push("dailyRecord.findMany");
+      return [
+        { date: new Date(2026, 10, 1), status: "WEEKOFF" },
+        { date: new Date(2026, 10, 2), status: "PRESENT" },
+        { date: new Date(2026, 10, 6), status: "HOLIDAY" },
+      ];
+    });
+
+    const req = new Request("http://localhost/api/payroll/sync", {
+      method: "POST",
+      body: JSON.stringify({ month: 11, year: 2026 }),
+    });
+
+    const res = await POST(req);
+    const json = await res.json();
+    expect(json).toEqual({ success: true, updatedCount: 1 });
+    expect(mockRecalculateAttendance).toHaveBeenCalledTimes(1);
+    expect(mockRecalculateAttendance).toHaveBeenCalledWith(
+      new Date(2026, 10, -6),
+      new Date(2026, 11, 7, 23, 59, 59),
+    );
+    expect(callOrder).toEqual(["recalculateAttendance", "dailyRecord.findMany"]);
+    expect(mockPrisma.monthlyPayroll.update).toHaveBeenCalledWith({
+      where: { id: "p1" },
+      data: expect.objectContaining({ presentDays: 3, isPresentDaysManual: false }),
+    });
+  });
+
+  it("overwrites manually overridden presentDays and clears isPresentDaysManual on explicit sync", async () => {
+    mockPrisma.monthlyPayroll.findMany.mockResolvedValue([
+      {
+        id: "p-manual",
+        staffId: "s1",
+        isLocked: false,
+        isPresentDaysManual: true,
+        presentDays: 2,
+        totalDays: 30,
+        refundOfAdvance: 0,
+        bonusAmount: 0,
+        bonusDays: 0,
+        bonusType: "CUSTOM",
+        isBonusPfApplicable: false,
+        payGroup: "BANK_EPF",
+        staff: {
+          createdAt: new Date("2026-01-01"),
+          payrollInfo: {
+            doj: new Date("2026-01-01"),
+            monthlyCtc: 22400,
+            payGroup: "BANK_EPF",
+          },
+        },
+      },
+    ]);
+
+    mockPrisma.dailyRecord.findMany.mockResolvedValue([
+      { date: new Date(2026, 10, 1), status: "WEEKOFF" },
+      { date: new Date(2026, 10, 2), status: "PRESENT" },
+    ]);
+
+    const req = new Request("http://localhost/api/payroll/sync", {
+      method: "POST",
+      body: JSON.stringify({ month: 11, year: 2026 }),
+    });
+
+    const res = await POST(req);
+    const json = await res.json();
+    expect(json).toEqual({ success: true, updatedCount: 1 });
+    expect(mockPrisma.monthlyPayroll.update).toHaveBeenCalledWith({
+      where: { id: "p-manual" },
+      data: expect.objectContaining({
+        presentDays: 2,
+        isPresentDaysManual: false,
+      }),
+    });
   });
 
   it("syncs BANK_EPF payroll and saves calculations with EPF", async () => {

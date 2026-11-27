@@ -5,6 +5,19 @@ import { authOptions } from "@/lib/auth"
 import { requireRole } from "@/lib/rbac"
 import { startOfDay, eachDayOfInterval } from 'date-fns'
 import { recalculateAttendance } from '@/lib/attendance'
+import { syncUnlockedPayrollsForMonth } from '@/lib/payroll-attendance'
+
+async function syncAffectedMonths(dates: Date[]) {
+  const seen = new Set<string>()
+  for (const d of dates) {
+    const month = d.getMonth() + 1
+    const year = d.getFullYear()
+    const key = `${year}-${month}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    await syncUnlockedPayrollsForMonth(month, year, { includeManualOverrides: false })
+  }
+}
 
 export async function GET(request: Request) {
   const session = await getServerSession(authOptions)
@@ -104,6 +117,7 @@ export async function POST(request: Request) {
 
       try {
         await recalculateAttendance(start, end)
+        await syncAffectedMonths(days)
       } catch (recalcErr) {
         console.error('Holiday recalculation error:', recalcErr)
       }
@@ -135,6 +149,7 @@ export async function POST(request: Request) {
 
     try {
       await recalculateAttendance(targetDate, targetDate)
+      await syncAffectedMonths([targetDate])
     } catch (recalcErr) {
       console.error('Holiday recalculation error:', recalcErr)
     }
@@ -170,6 +185,7 @@ export async function DELETE(request: Request) {
     if (existing?.date) {
       try {
         await recalculateAttendance(existing.date, existing.date)
+        await syncAffectedMonths([existing.date])
       } catch (recalcErr) {
         console.error('Holiday delete recalculation error:', recalcErr)
       }
