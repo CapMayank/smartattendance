@@ -10,6 +10,7 @@ export type DailyRecordLike = {
 };
 
 export type StaffEligibilityLike = {
+  id: string;
   createdAt: Date;
   joiningDate?: string | null;
   payrollInfo?: {
@@ -18,7 +19,7 @@ export type StaffEligibilityLike = {
   employmentPeriods?: {
     startDate: string;
     endDate: string | null;
-  }[] | null;
+  }[];
 };
 
 export function getMonthQueryBounds(month: number, year: number) {
