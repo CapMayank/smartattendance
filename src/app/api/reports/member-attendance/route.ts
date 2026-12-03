@@ -6,6 +6,7 @@ import { requireRole, getApproverDepartmentIds } from "@/lib/rbac"
 import { startOfMonth, endOfMonth, format, startOfDay, endOfDay, isAfter, eachDayOfInterval } from 'date-fns'
 import { recalculateAttendance } from '@/lib/attendance'
 import { isEmployedOnDate } from '@/lib/employment'
+import { evaluatePayrollDay, getMonthQueryBounds } from '@/lib/payroll-attendance'
 
 type MemberDayEntry = {
   id: string
@@ -44,9 +45,10 @@ export async function GET(request: Request) {
     
     const sOfMonth = startOfMonth(targetMonth);
     const eOfMonth = endOfMonth(targetMonth);
+    const { queryStartDate, queryEndDate } = getMonthQueryBounds(month, year);
 
-    // Auto-recalculate for the entire month to ensure up-to-date data
-    await recalculateAttendance(sOfMonth, eOfMonth);
+    // Auto-recalculate for the month + 7-day sandwich buffer so boundary days are up-to-date
+    await recalculateAttendance(queryStartDate, queryEndDate);
 
     const staff = await prisma.staff.findUnique({
       where: { id: staffId },
@@ -68,9 +70,6 @@ export async function GET(request: Request) {
     ) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
-
-    const queryStartDate = new Date(year, month - 1, -6); // 7 days before target month
-    const queryEndDate = new Date(year, month, 7, 23, 59, 59); // 7 days after target month
 
     const allDailyRecords = await prisma.dailyRecord.findMany({
       where: {
@@ -124,13 +123,10 @@ export async function GET(request: Request) {
 
     const today = startOfDay(new Date());
     const systemStartDate = process.env.SYSTEM_START_DATE || null;
-    const hasPeriods = Array.isArray(staff.employmentPeriods) && staff.employmentPeriods.length > 0;
-    const rawDoj = staff.payrollInfo?.doj || (staff.joiningDate ? new Date(`${staff.joiningDate}T00:00:00`) : staff.createdAt);
-    const normalizedDoj = rawDoj ? startOfDay(new Date(rawDoj)) : null;
 
-    const recordsByDate = new Map<string, typeof allDailyRecords[0]>();
-    for (const r of allDailyRecords) {
-      recordsByDate.set(format(r.date, 'yyyy-MM-dd'), r);
+    const recordIndexByDate = new Map<string, number>();
+    for (let idx = 0; idx < allDailyRecords.length; idx++) {
+      recordIndexByDate.set(format(allDailyRecords[idx].date, 'yyyy-MM-dd'), idx);
     }
 
     const monthDays = eachDayOfInterval({ start: sOfMonth, end: eOfMonth });
@@ -143,7 +139,8 @@ export async function GET(request: Request) {
       const hasLogs = logsByDate[dateStr] && logsByDate[dateStr].length > 0;
       if (isFuture && !hasLogs) continue;
 
-      const record = recordsByDate.get(dateStr);
+      const recordIndex = recordIndexByDate.get(dateStr);
+      const record = recordIndex !== undefined ? allDailyRecords[recordIndex] : undefined;
       const isEmployed = isEmployedOnDate(staff, dateStr);
       const isPreSystem = Boolean(systemStartDate && dateStr < systemStartDate);
 
@@ -165,44 +162,12 @@ export async function GET(request: Request) {
         continue;
       }
 
-      if (record) {
-        let payrollEligible = 0;
-        let isSandwiched = false;
-
-        // If the date is before the employee joined (when no employmentPeriods are present), they are not eligible for any pay
-        if (!hasPeriods && normalizedDoj && record.date < normalizedDoj) {
-          payrollEligible = 0;
-        } else if (record.status === 'PRESENT') {
-          payrollEligible = 1;
-        } else if (record.status === 'HALF_DAY') {
-          payrollEligible = 0.5;
-        } else if (record.status === 'WEEKOFF' || record.status === 'HOLIDAY') {
-          // Apply Sandwich Rule using allDailyRecords
-          const i = allDailyRecords.findIndex(r => r.id === record.id);
-          
-          let prevWorkingDayStatus = null;
-          for (let j = i - 1; j >= 0; j--) {
-             if (allDailyRecords[j].status !== "WEEKOFF" && allDailyRecords[j].status !== "HOLIDAY") {
-                prevWorkingDayStatus = allDailyRecords[j].status;
-                break;
-             }
-          }
-          
-          let nextWorkingDayStatus = null;
-          for (let j = i + 1; j < allDailyRecords.length; j++) {
-             if (allDailyRecords[j].status !== "WEEKOFF" && allDailyRecords[j].status !== "HOLIDAY") {
-                nextWorkingDayStatus = allDailyRecords[j].status;
-                break;
-             }
-          }
-
-          if (prevWorkingDayStatus === "ABSENT" && nextWorkingDayStatus === "ABSENT") {
-             payrollEligible = 0;
-             isSandwiched = true;
-          } else {
-             payrollEligible = 1;
-          }
-        }
+      if (record && recordIndex !== undefined) {
+        const { payrollEligible, isSandwiched } = evaluatePayrollDay(
+          allDailyRecords,
+          recordIndex,
+          staff,
+        );
 
         totalPayrollEligibleDays += payrollEligible;
 
