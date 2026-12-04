@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import { FileText, Download, Save, RefreshCw, AlertCircle, IndianRupee, ShieldCheck, Lock, Unlock, Gift, Sparkles, Check, PencilLine, Loader2 } from 'lucide-react'
 import { format } from 'date-fns'
-import { Avatar, Button, Card, Chip, ChipGroup, EmptyState, Field, Input, Modal, PageHeader, Select, StatusBadge } from '@/components/ui'
+import { Avatar, Button, Card, Chip, ChipGroup, EmptyState, Field, Input, Modal, blurNumberInputOnWheel, PageHeader, Select, StatusBadge } from '@/components/ui'
 import { formatINR } from '@/lib/format'
 import { cn } from '@/lib/cn'
 import { staffPhotoUrl } from '@/lib/photo-url'
@@ -998,6 +998,7 @@ export default function MonthlyPayrollPage() {
                         >−</button>
                         <input
                           type="number"
+                          onWheel={blurNumberInputOnWheel}
                           inputMode="decimal"
                           step="0.5"
                           min="0"
@@ -1028,6 +1029,7 @@ export default function MonthlyPayrollPage() {
                           >−</button>
                           <input
                             type="number"
+                            onWheel={blurNumberInputOnWheel}
                             inputMode="decimal"
                             step="0.5"
                             min="0"

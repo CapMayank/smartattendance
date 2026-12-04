@@ -1,3 +1,5 @@
+"use client";
+
 import {
   Children,
   cloneElement,
@@ -8,6 +10,7 @@ import {
   type ReactNode,
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
+  type WheelEvent,
 } from "react";
 import { cn } from "@/lib/cn";
 
@@ -58,11 +61,31 @@ export function Field({
 const control =
   "w-full rounded-[10px] border border-line bg-ground px-3 text-sm text-text placeholder:text-subtle transition-colors duration-150 hover:border-subtle disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-absent";
 
+/**
+ * Browsers step a focused number input when the mouse wheel moves over it,
+ * which silently changes values while the user is just scrolling the page.
+ * Dropping focus first lets the wheel scroll the page and leaves the value alone.
+ */
+export function blurNumberInputOnWheel(e: WheelEvent<HTMLInputElement>) {
+  const el = e.currentTarget;
+  if (el.type === "number" && document.activeElement === el) el.blur();
+}
+
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(
-  { className, ...rest },
+  { className, onWheel, ...rest },
   ref,
 ) {
-  return <input ref={ref} className={cn(control, "h-10", className)} {...rest} />;
+  return (
+    <input
+      ref={ref}
+      className={cn(control, "h-10", className)}
+      onWheel={(e) => {
+        blurNumberInputOnWheel(e);
+        onWheel?.(e);
+      }}
+      {...rest}
+    />
+  );
 });
 
 export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement>>(function Select(

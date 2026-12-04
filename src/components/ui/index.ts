@@ -9,7 +9,7 @@ export { Sparkline } from "./Sparkline";
 export { StatusBadge, type Status } from "./StatusBadge";
 export { Chip, ChipGroup } from "./Chip";
 export { Tabs } from "./Tabs";
-export { Field, Input, Select, Textarea } from "./Field";
+export { Field, Input, Select, Textarea, blurNumberInputOnWheel } from "./Field";
 export { Modal } from "./Modal";
 export { Avatar } from "./Avatar";
 export { PhotoLightbox } from "./PhotoLightbox";
