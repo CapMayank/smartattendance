@@ -186,4 +186,117 @@ describe("evaluateDay", () => {
       overtimeMinutes: 0,
     })
   })
+
+  describe("proportional thresholds for shorter shifts", () => {
+    const SHORT_4H_SHIFT = { startTime: "09:00", endTime: "13:00" } // 240m (half of 8h base -> 180m half-day threshold)
+
+    it("marks full 4-hour shift as PRESENT even when policy halfDayIfWorkHrsLessThan is 06:00", () => {
+      expect(
+        run({
+          shift: SHORT_4H_SHIFT,
+          logs: punches(["09:00", "13:00"]),
+        }),
+      ).toEqual({
+        status: "PRESENT",
+        checkIn: at("09:00"),
+        checkOut: at("13:00"),
+        lateMinutes: 0,
+        workMinutes: 240,
+        overtimeMinutes: 0,
+      })
+    })
+
+    it("marks 4-hour shift arrival within grace (230m worked) as PRESENT", () => {
+      expect(
+        run({
+          shift: SHORT_4H_SHIFT,
+          logs: punches(["09:10", "13:00"]),
+        }),
+      ).toEqual({
+        status: "PRESENT",
+        checkIn: at("09:10"),
+        checkOut: at("13:00"),
+        lateMinutes: 0,
+        workMinutes: 230,
+        overtimeMinutes: 0,
+      })
+    })
+
+    it("marks 4-hour shift as HALF_DAY when working less than proportional threshold (120m < 180m)", () => {
+      expect(
+        run({
+          shift: SHORT_4H_SHIFT,
+          logs: punches(["09:00", "11:00"]),
+        }),
+      ).toEqual({
+        status: "HALF_DAY",
+        checkIn: at("09:00"),
+        checkOut: at("11:00"),
+        lateMinutes: 0,
+        workMinutes: 120,
+        overtimeMinutes: 0,
+      })
+    })
+
+    it("marks single punch on a 4-hour shift as HALF_DAY", () => {
+      expect(
+        run({
+          shift: SHORT_4H_SHIFT,
+          logs: punches(["09:00"]),
+        }),
+      ).toEqual({
+        status: "HALF_DAY",
+        checkIn: at("09:00"),
+        checkOut: at("09:00"),
+        lateMinutes: 0,
+        workMinutes: 0,
+        overtimeMinutes: 0,
+      })
+    })
+
+    it("scales absentIfWorkHrsLessThan proportionally for shorter shifts", () => {
+      // Policy: absent < 02:00 (120m), halfDay < 06:00 (360m) on 08:00 (480m) base
+      // For 4h (240m) shift: absent < 60m, halfDay < 180m
+      const policyWithAbsent: DayPolicy = {
+        ...POLICY,
+        absentIfWorkHrsLessThan: "02:00",
+        shiftHrsForOtCalculation: "08:00",
+      }
+
+      // 90m worked on 4h shift: >= 60m absent threshold, < 180m half-day threshold -> HALF_DAY (not ABSENT)
+      expect(
+        run({
+          shift: SHORT_4H_SHIFT,
+          policy: policyWithAbsent,
+          logs: punches(["09:00", "10:30"]),
+        }).status,
+      ).toBe("HALF_DAY")
+
+      // 45m worked on 4h shift: < 60m absent threshold -> ABSENT
+      expect(
+        run({
+          shift: SHORT_4H_SHIFT,
+          policy: policyWithAbsent,
+          logs: punches(["09:00", "09:45"]),
+        }).status,
+      ).toBe("ABSENT")
+    })
+
+    it("keeps exact policy threshold for shifts equal to or longer than base shift", () => {
+      const NINE_HR_SHIFT = { startTime: "08:00", endTime: "17:00" } // 540m >= 480m base -> threshold stays 360m
+      expect(
+        run({
+          shift: NINE_HR_SHIFT,
+          logs: punches(["08:00", "14:00"]), // 360m worked
+        }).status,
+      ).toBe("PRESENT")
+
+      expect(
+        run({
+          shift: NINE_HR_SHIFT,
+          logs: punches(["08:00", "13:59"]), // 359m worked
+        }).status,
+      ).toBe("HALF_DAY")
+    })
+  })
 })

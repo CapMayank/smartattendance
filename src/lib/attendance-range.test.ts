@@ -191,6 +191,23 @@ describe("shift history", () => {
     await recalculateRange({ startDate: dayStart(MON), endDate: dayStart(MON) })
     expect(f.created[0]).toMatchObject({ staffId: "A", lateMinutes: 20 })
   })
+
+  it("marks a staff member on a shorter 4-hour shift PRESENT when completing their shift", async () => {
+    const SHORT_SHIFT = { id: "s-short", name: "Part Time", startTime: "09:00", endTime: "13:00" }
+    const staffShort = { id: "S", name: "Short", shiftId: "s-short", shift: SHORT_SHIFT }
+    const f = fake({
+      staff: [staffShort],
+      shifts: [SHORT_SHIFT],
+      logs: punches("S", MON, ["09:00", "13:00"]),
+    })
+    await recalculateRange({ startDate: dayStart(MON), endDate: dayStart(MON) })
+    expect(f.created[0]).toMatchObject({
+      staffId: "S",
+      status: "PRESENT",
+      lateMinutes: 0,
+      workMinutes: 240,
+    })
+  })
 })
 
 describe("computeRangeRecords", () => {

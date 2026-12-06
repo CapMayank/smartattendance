@@ -15,7 +15,7 @@ export type RangeInputs = {
   staffList: {
     id: string
     shiftId: string | null
-    shift: { startTime: string } | null
+    shift: { startTime: string; endTime?: string | null } | null
     employmentPeriods?: { startDate: string; endDate: string | null }[]
   }[]
   /** Every shift by id; evaluation resolves each day's shift from these plus the assignments. */
@@ -36,6 +36,7 @@ const FALLBACK_POLICY: DayPolicy = {
   lateArrivalAllow: '00:15',
   halfDayIfWorkHrsLessThan: '06:00',
   absentIfWorkHrsLessThan: '00:00',
+  shiftHrsForOtCalculation: '08:00',
   allInOut: 'First IN Last OUT',
 }
 

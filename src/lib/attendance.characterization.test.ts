@@ -105,15 +105,24 @@ describe("recalculateAttendance characterization", () => {
     expect(created[0]).toMatchObject({ staffId: "B", status: "PRESENT", lateMinutes: 0, workMinutes: 360 })
   })
 
-  it("every-IN-OUT policy", async () => {
-    const { created } = await run(
+  it("every-IN-OUT policy pairs IN/OUT intervals and scales half-day threshold to the 6-hour shift", async () => {
+    const { created: fullDay } = await run(
       {
         policy: { ...POLICY, allInOut: "Every IN OUT" },
         logs: punches("A", MON, ["09:00", "12:00", "13:00", "15:00"], ["IN", "OUT", "IN", "OUT"]),
       },
       MON,
     )
-    expect(created[0]).toMatchObject({ status: "HALF_DAY", lateMinutes: 0, workMinutes: 300 })
+    expect(fullDay[0]).toMatchObject({ status: "PRESENT", lateMinutes: 0, workMinutes: 300 })
+
+    const { created: halfDay } = await run(
+      {
+        policy: { ...POLICY, allInOut: "Every IN OUT" },
+        logs: punches("A", MON, ["09:00", "11:00", "13:00", "15:00"], ["IN", "OUT", "IN", "OUT"]),
+      },
+      MON,
+    )
+    expect(halfDay[0]).toMatchObject({ status: "HALF_DAY", lateMinutes: 0, workMinutes: 240 })
   })
 
   it("locked payroll month produces no record for that staff", async () => {

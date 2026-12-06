@@ -6,6 +6,7 @@ export type DayPolicy = {
   lateArrivalAllow: string
   halfDayIfWorkHrsLessThan: string
   absentIfWorkHrsLessThan: string
+  shiftHrsForOtCalculation?: string
   allInOut: string
 }
 
@@ -18,10 +19,22 @@ export type DayResult = {
   overtimeMinutes: 0
 }
 
+const DEFAULT_BASE_SHIFT_MINS = 8 * 60
+
 const parseTime = (timeStr: string) => {
   if (!timeStr) return 0
   const [hrs, mins] = timeStr.split(':').map(Number)
   return (hrs * 60) + (mins || 0)
+}
+
+const getShiftDurationMinutes = (
+  shift: { startTime: string; endTime?: string | null } | null,
+): number | null => {
+  if (!shift?.startTime || !shift?.endTime) return null
+  const startMins = parseTime(shift.startTime)
+  const endMins = parseTime(shift.endTime)
+  if (endMins === startMins) return null
+  return endMins > startMins ? endMins - startMins : (1440 - startMins) + endMins
 }
 
 /**
@@ -31,7 +44,7 @@ const parseTime = (timeStr: string) => {
 export function evaluateDay(input: {
   date: Date
   logs: DayLog[]
-  shift: { startTime: string } | null
+  shift: { startTime: string; endTime?: string | null } | null
   policy: DayPolicy
   isHoliday: boolean
   isWeekOff: boolean
@@ -39,8 +52,22 @@ export function evaluateDay(input: {
   const { date, logs: myLogs, shift, policy, isHoliday, isWeekOff } = input
 
   const lateAllowMins = parseTime(policy.lateArrivalAllow)
-  const halfDayWorkMins = parseTime(policy.halfDayIfWorkHrsLessThan)
-  const absentWorkMins = parseTime(policy.absentIfWorkHrsLessThan)
+  const rawHalfDayMins = parseTime(policy.halfDayIfWorkHrsLessThan)
+  const rawAbsentMins = parseTime(policy.absentIfWorkHrsLessThan)
+  const configuredBaseShiftMins =
+    parseTime(policy.shiftHrsForOtCalculation || '') || DEFAULT_BASE_SHIFT_MINS
+  const baseShiftMins = Math.max(configuredBaseShiftMins, rawHalfDayMins, rawAbsentMins)
+
+  const shiftDurationMins = getShiftDurationMinutes(shift)
+  const shiftScale =
+    shiftDurationMins !== null && shiftDurationMins < baseShiftMins
+      ? shiftDurationMins / baseShiftMins
+      : 1
+
+  const scaleThreshold = (mins: number) =>
+    mins > 0 ? Math.max(1, Math.round(mins * shiftScale)) : 0
+  const halfDayWorkMins = scaleThreshold(rawHalfDayMins)
+  const absentWorkMins = scaleThreshold(rawAbsentMins)
 
   let status: DayResult['status'] = 'ABSENT'
   let checkIn: Date | null = null
